@@ -1,0 +1,86 @@
+name: Deploy Shared Flow
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'sharedflows/**'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'test'
+        type: choice
+        options:
+          - test
+          - prod
+
+env:
+  APIGEE_ORG: ${{ secrets.APIGEE_ORG }}
+  SHAREDFLOW_NAME: common-security-flow
+
+jobs:
+  deploy-shared-flow:
+    name: Deploy Common Security Shared Flow
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install apigeecli
+        run: |
+          curl -L https://raw.githubusercontent.com/apigee/apigeecli/main/downloadLatest.sh | sh -
+          sudo mv apigeecli /usr/local/bin/
+          apigeecli version
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
+
+      - name: Set deployment environment
+        id: set-env
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "ENVIRONMENT=${{ github.event.inputs.environment }}" >> $GITHUB_ENV
+          elif [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
+            echo "ENVIRONMENT=prod" >> $GITHUB_ENV
+          else
+            echo "ENVIRONMENT=test" >> $GITHUB_ENV
+          fi
+
+      - name: Create shared flow bundle
+        run: |
+          cd sharedflows/${{ env.SHAREDFLOW_NAME }}
+          zip -r ../../${{ env.SHAREDFLOW_NAME }}.zip sharedflowbundle/
+          cd ../..
+          echo "Shared flow bundle created successfully"
+
+      - name: Deploy shared flow
+        run: |
+          apigeecli sharedflows create bundle \
+            --name ${{ env.SHAREDFLOW_NAME }} \
+            --proxy-zip ${{ env.SHAREDFLOW_NAME }}.zip \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token) \
+            --ovr
+
+      - name: Deploy to environment
+        run: |
+          apigeecli sharedflows deploy \
+            --name ${{ env.SHAREDFLOW_NAME }} \
+            --env ${{ env.ENVIRONMENT }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token) \
+            --wait
+
+      - name: Deployment summary
+        run: |
+          echo "✅ Shared flow deployment successful!"
+          echo "Shared Flow: ${{ env.SHAREDFLOW_NAME }}"
+          echo "Environment: ${{ env.ENVIRONMENT }}"
+          echo "Organization: ${{ env.APIGEE_ORG }}"

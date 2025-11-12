@@ -1,0 +1,115 @@
+name: Deploy Apigee Proxy
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'test'
+        type: choice
+        options:
+          - test
+          - prod
+
+env:
+  APIGEE_ORG: ${{ secrets.APIGEE_ORG }}
+  PROXY_NAME: create-bank-account
+
+jobs:
+  deploy:
+    name: Deploy to Apigee
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Install apigeecli
+        run: |
+          curl -L https://raw.githubusercontent.com/apigee/apigeecli/main/downloadLatest.sh | sh -
+          sudo mv apigeecli /usr/local/bin/
+          apigeecli version
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
+
+      - name: Set deployment environment
+        id: set-env
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "ENVIRONMENT=${{ github.event.inputs.environment }}" >> $GITHUB_ENV
+          elif [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
+            echo "ENVIRONMENT=prod" >> $GITHUB_ENV
+          else
+            echo "ENVIRONMENT=test" >> $GITHUB_ENV
+          fi
+
+      - name: Create proxy bundle
+        run: |
+          cd apiproxy
+          zip -r ../bundle.zip .
+          cd ..
+          echo "Proxy bundle created successfully"
+
+      - name: Deploy to Apigee
+        run: |
+          apigeecli apis create bundle \
+            --name ${{ env.PROXY_NAME }} \
+            --proxy-zip bundle.zip \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token) \
+            --ovr
+
+      - name: Deploy to environment
+        run: |
+          apigeecli apis deploy \
+            --name ${{ env.PROXY_NAME }} \
+            --env ${{ env.ENVIRONMENT }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token) \
+            --wait
+
+      - name: Get deployment status
+        run: |
+          echo "✅ Deployment successful!"
+          echo "Proxy: ${{ env.PROXY_NAME }}"
+          echo "Environment: ${{ env.ENVIRONMENT }}"
+          echo "Organization: ${{ env.APIGEE_ORG }}"
+
+      - name: Run smoke test
+        run: |
+          sleep 10
+          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" \
+            -X POST \
+            "https://${{ env.APIGEE_ORG }}-${{ env.ENVIRONMENT }}.apigee.net/v1/banking/accounts" \
+            -H "Content-Type: application/json" \
+            -d '{
+              "accountType": "SAVINGS",
+              "customerName": "CI/CD Test",
+              "customerId": "CICD001",
+              "initialDeposit": 100.00,
+              "currency": "USD",
+              "branchCode": "BR999"
+            }')
+          
+          if [ "$RESPONSE" -eq 201 ] || [ "$RESPONSE" -eq 401 ]; then
+            echo "✅ Smoke test passed (HTTP $RESPONSE)"
+          else
+            echo "❌ Smoke test failed (HTTP $RESPONSE)"
+            exit 1
+          fi

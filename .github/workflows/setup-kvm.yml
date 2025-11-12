@@ -1,0 +1,162 @@
+name: Setup KVM
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to setup KVM'
+        required: true
+        default: 'test'
+        type: choice
+        options:
+          - test
+          - prod
+
+env:
+  APIGEE_ORG: ${{ secrets.APIGEE_ORG }}
+
+jobs:
+  setup-kvm:
+    name: Setup KVM in Apigee
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install apigeecli
+        run: |
+          curl -L https://raw.githubusercontent.com/apigee/apigeecli/main/downloadLatest.sh | sh -
+          sudo mv apigeecli /usr/local/bin/
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
+
+      - name: Create banking-api-config KVM
+        run: |
+          apigeecli kvms create \
+            --name banking-api-config \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token) || echo "KVM already exists"
+
+      - name: Add config entries
+        run: |
+          # API Key Enabled
+          apigeecli kvms entries create \
+            --map banking-api-config \
+            --key api_key_enabled \
+            --value true \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token) || \
+          apigeecli kvms entries update \
+            --map banking-api-config \
+            --key api_key_enabled \
+            --value true \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token)
+          
+          # Quota Enabled
+          apigeecli kvms entries create \
+            --map banking-api-config \
+            --key quota_enabled \
+            --value true \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token) || \
+          apigeecli kvms entries update \
+            --map banking-api-config \
+            --key quota_enabled \
+            --value true \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token)
+          
+          # Rate Limit
+          apigeecli kvms entries create \
+            --map banking-api-config \
+            --key rate_limit \
+            --value 100 \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token) || \
+          apigeecli kvms entries update \
+            --map banking-api-config \
+            --key rate_limit \
+            --value 100 \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token)
+          
+          # Backend Timeout
+          apigeecli kvms entries create \
+            --map banking-api-config \
+            --key backend_timeout \
+            --value 30000 \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token) || \
+          apigeecli kvms entries update \
+            --map banking-api-config \
+            --key backend_timeout \
+            --value 30000 \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token)
+          
+          # Enable CORS
+          apigeecli kvms entries create \
+            --map banking-api-config \
+            --key enable_cors \
+            --value true \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token) || \
+          apigeecli kvms entries update \
+            --map banking-api-config \
+            --key enable_cors \
+            --value true \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token)
+          
+          # CORS Origin
+          apigeecli kvms entries create \
+            --map banking-api-config \
+            --key cors_origin \
+            --value "*" \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token) || \
+          apigeecli kvms entries update \
+            --map banking-api-config \
+            --key cors_origin \
+            --value "*" \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --token $(gcloud auth print-access-token)
+
+      - name: Create banking-api-secrets KVM (encrypted)
+        run: |
+          apigeecli kvms create \
+            --name banking-api-secrets \
+            --env ${{ github.event.inputs.environment }} \
+            --org ${{ env.APIGEE_ORG }} \
+            --encrypted \
+            --token $(gcloud auth print-access-token) || echo "Encrypted KVM already exists"
+
+      - name: Setup summary
+        run: |
+          echo "✅ KVM setup completed!"
+          echo "Environment: ${{ github.event.inputs.environment }}"
+          echo "Organization: ${{ env.APIGEE_ORG }}"
+          echo ""
+          echo "Created KVMs:"
+          echo "  - banking-api-config (non-encrypted)"
+          echo "  - banking-api-secrets (encrypted)"
+          echo ""
+          echo "⚠️ Note: Add secret values manually in Apigee UI"
